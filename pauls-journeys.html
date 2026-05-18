@@ -1,0 +1,789 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>The Journeys of St. Paul — Interactive 3D Map</title>
+<style>
+  :root {
+    --bg: #05070d;
+    --panel: rgba(15, 20, 35, 0.92);
+    --panel-border: rgba(120, 160, 220, 0.25);
+    --text: #e6ecf5;
+    --muted: #9aa6bd;
+    --accent: #f7c948;
+    --j1: #ff6b6b;
+    --j2: #4ecdc4;
+    --j3: #ffd166;
+    --j4: #a78bfa;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; width: 100%;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    overflow: hidden;
+  }
+  #globeViz { position: absolute; inset: 0; }
+
+  /* Title */
+  .title {
+    position: absolute; top: 16px; left: 50%; transform: translateX(-50%);
+    z-index: 5; text-align: center; pointer-events: none;
+    text-shadow: 0 2px 10px rgba(0,0,0,0.8);
+  }
+  .title h1 { margin: 0; font-size: 22px; letter-spacing: 1px; font-weight: 600; }
+  .title p { margin: 4px 0 0; color: var(--muted); font-size: 12px; }
+
+  /* Journey legend / controls (left panel) */
+  .legend {
+    position: absolute; top: 16px; left: 16px; z-index: 6;
+    background: var(--panel); border: 1px solid var(--panel-border);
+    border-radius: 10px; padding: 12px 14px; backdrop-filter: blur(8px);
+    width: 260px; max-height: calc(100vh - 32px); overflow-y: auto;
+  }
+  .legend h2 { margin: 0 0 8px; font-size: 13px; letter-spacing: 1px; text-transform: uppercase; color: var(--accent); }
+  .legend p.intro { margin: 0 0 12px; font-size: 12px; line-height: 1.5; color: var(--muted); }
+  .journey-toggle {
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px;
+    border-radius: 8px; cursor: pointer; margin-bottom: 6px;
+    border: 1px solid transparent; user-select: none;
+    transition: background 0.15s, border-color 0.15s;
+  }
+  .journey-toggle:hover { background: rgba(255,255,255,0.05); }
+  .journey-toggle.active { background: rgba(255,255,255,0.07); border-color: var(--panel-border); }
+  .journey-toggle .swatch {
+    width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0;
+    box-shadow: 0 0 8px currentColor;
+  }
+  .journey-toggle .label { flex: 1; font-size: 13px; }
+  .journey-toggle .label small { display: block; color: var(--muted); font-size: 10px; margin-top: 2px; }
+  .journey-toggle input { display: none; }
+  .controls { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--panel-border); }
+  .controls button {
+    width: 100%; padding: 8px; margin-bottom: 6px;
+    background: rgba(255,255,255,0.05); color: var(--text);
+    border: 1px solid var(--panel-border); border-radius: 6px;
+    cursor: pointer; font-size: 12px; transition: background 0.15s;
+  }
+  .controls button:hover { background: rgba(255,255,255,0.12); }
+  .hint { font-size: 11px; color: var(--muted); margin-top: 10px; line-height: 1.5; }
+
+  /* Info panel (right) */
+  .info {
+    position: absolute; top: 16px; right: 16px; z-index: 6;
+    background: var(--panel); border: 1px solid var(--panel-border);
+    border-radius: 10px; padding: 16px 18px; backdrop-filter: blur(8px);
+    width: 360px; max-height: calc(100vh - 32px); overflow-y: auto;
+    transition: opacity 0.2s;
+  }
+  .info h3 { margin: 0 0 4px; font-size: 18px; color: var(--accent); }
+  .info .ancient-name { font-size: 12px; color: var(--muted); font-style: italic; margin-bottom: 10px; }
+  .info .meta { font-size: 11px; color: var(--muted); margin-bottom: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
+  .info .body { font-size: 13px; line-height: 1.6; }
+  .info .body p { margin: 0 0 10px; }
+  .info .scripture { display: inline-block; padding: 2px 6px; background: rgba(247, 201, 72, 0.15); color: var(--accent); border-radius: 3px; font-size: 11px; font-family: ui-monospace, monospace; margin-right: 4px; }
+  .info .journey-badges { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 8px; }
+  .info .journey-badge { font-size: 10px; padding: 2px 6px; border-radius: 3px; }
+
+  /* Tooltip */
+  .tooltip {
+    pointer-events: none; position: absolute; z-index: 8;
+    background: rgba(0,0,0,0.85); color: #fff; border: 1px solid var(--panel-border);
+    padding: 6px 10px; font-size: 12px; border-radius: 4px;
+    transform: translate(-50%, -130%); white-space: nowrap;
+  }
+
+  /* Loading */
+  .loading {
+    position: absolute; inset: 0; z-index: 10; display: flex;
+    align-items: center; justify-content: center; flex-direction: column;
+    background: var(--bg); transition: opacity 0.5s;
+  }
+  .loading.hidden { opacity: 0; pointer-events: none; }
+  .loading .spinner {
+    width: 36px; height: 36px; border: 3px solid rgba(255,255,255,0.15);
+    border-top-color: var(--accent); border-radius: 50%;
+    animation: spin 1s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .loading p { margin-top: 16px; color: var(--muted); font-size: 13px; }
+
+  /* Mobile */
+  @media (max-width: 900px) {
+    .legend, .info { width: calc(100% - 32px); }
+    .info { top: auto; bottom: 16px; max-height: 50vh; }
+    .legend { max-height: 40vh; }
+    .title { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<div id="globeViz"></div>
+
+<div class="loading" id="loading">
+  <div class="spinner"></div>
+  <p>Loading 3D globe…</p>
+</div>
+
+<div class="title">
+  <h1>The Journeys of St. Paul</h1>
+  <p>Scholarly reconstruction · c. 33 – 62 AD · Scroll to zoom · Drag to rotate</p>
+</div>
+
+<div class="legend">
+  <h2>Pauline Journeys</h2>
+  <p class="intro">
+    Toggle each route. Click a site to read its history. Reconstruction follows
+    the consensus chronology anchored on the Gallio inscription (Corinth, c. 51 AD)
+    and the standard reading of Acts with the Pauline epistles.
+  </p>
+
+  <label class="journey-toggle active" data-journey="conversion">
+    <input type="checkbox" checked />
+    <span class="swatch" style="background:#888;color:#888;"></span>
+    <span class="label">Conversion &amp; Early Years <small>c. 33 – 46 AD</small></span>
+  </label>
+
+  <label class="journey-toggle active" data-journey="j1">
+    <input type="checkbox" checked />
+    <span class="swatch" style="background:var(--j1);color:var(--j1);"></span>
+    <span class="label">First Journey <small>c. 46 – 48 AD · Acts 13 – 14</small></span>
+  </label>
+
+  <label class="journey-toggle active" data-journey="j2">
+    <input type="checkbox" checked />
+    <span class="swatch" style="background:var(--j2);color:var(--j2);"></span>
+    <span class="label">Second Journey <small>c. 49 – 52 AD · Acts 15:36 – 18:22</small></span>
+  </label>
+
+  <label class="journey-toggle active" data-journey="j3">
+    <input type="checkbox" checked />
+    <span class="swatch" style="background:var(--j3);color:var(--j3);"></span>
+    <span class="label">Third Journey <small>c. 53 – 57 AD · Acts 18:23 – 21:17</small></span>
+  </label>
+
+  <label class="journey-toggle active" data-journey="j4">
+    <input type="checkbox" checked />
+    <span class="swatch" style="background:var(--j4);color:var(--j4);"></span>
+    <span class="label">Voyage to Rome <small>c. 59 – 60 AD · Acts 27 – 28</small></span>
+  </label>
+
+  <div class="controls">
+    <button id="btnReset">Reset View</button>
+    <button id="btnFly">Fly Through First Journey</button>
+    <button id="btnRome">Zoom to Rome</button>
+    <button id="btnJerusalem">Zoom to Jerusalem</button>
+  </div>
+
+  <p class="hint">
+    Wheel / pinch: zoom &nbsp;·&nbsp; Drag: rotate &nbsp;·&nbsp; Click marker: details
+  </p>
+</div>
+
+<div class="info" id="infoPanel">
+  <h3>Welcome</h3>
+  <p class="ancient-name">An interactive atlas</p>
+  <div class="body">
+    <p>
+      Saul of Tarsus — known after his conversion as Paul — traveled an estimated
+      <strong>10,000+ miles</strong> across the Roman world over roughly three
+      decades, planting churches from Syria to Italy. This map plots the standard
+      scholarly reconstruction of his four major journeys.
+    </p>
+    <p>
+      <strong>Click any glowing marker</strong> to read about that city, the
+      events Paul experienced there, and its surviving scriptural references.
+    </p>
+    <p style="color:var(--muted); font-size:12px;">
+      Sources: Acts of the Apostles; Pauline epistles; F. F. Bruce, <em>Paul:
+      Apostle of the Heart Set Free</em>; E. Schnabel, <em>Paul the Missionary</em>;
+      J. Murphy-O'Connor, <em>Paul: A Critical Life</em>.
+    </p>
+  </div>
+</div>
+
+<div class="tooltip" id="tooltip" style="display:none;"></div>
+
+<script src="https://unpkg.com/three@0.149.0/build/three.min.js"></script>
+<script src="https://unpkg.com/globe.gl@2.27.2/dist/globe.gl.min.js"></script>
+
+<script>
+/* =========================================================================
+   PAULINE JOURNEYS — DATA
+   Each site: name, ancient name, lat, lng, journeys[], body (HTML allowed).
+   Coordinates are for the ancient site (or modern equivalent where unknown).
+   ========================================================================= */
+const SITES = [
+  // ---- Conversion & Early Years ----
+  { id:"tarsus", name:"Tarsus", ancient:"Tarsus of Cilicia", lat:36.92, lng:34.89,
+    journeys:["conversion","j2"], region:"Cilicia",
+    body:`<p><strong>Paul's birthplace</strong> (Acts 22:3), a free city and capital of Cilicia
+    famed for its Stoic philosophical schools. Strabo ranked Tarsus alongside Athens and Alexandria
+    for learning. Paul inherited Roman citizenship here (Acts 22:28), a status that would later
+    save his life.</p>
+    <p>After his conversion he spent roughly a decade in Syria-Cilicia (Gal 1:21) before Barnabas
+    summoned him to Antioch.</p>
+    <p><span class="scripture">Acts 9:11</span><span class="scripture">Acts 22:3</span><span class="scripture">Gal 1:21</span></p>` },
+
+  { id:"jerusalem", name:"Jerusalem", ancient:"Yerushalayim", lat:31.778, lng:35.235,
+    journeys:["conversion","j1","j2","j3","j4"], region:"Judea",
+    body:`<p>The center of early Christianity and the destination of every Pauline journey except the last.
+    Paul studied here under <strong>Gamaliel I</strong> (Acts 22:3), persecuted believers, then later
+    returned three years after his conversion to meet Peter (Gal 1:18).</p>
+    <p>Site of the <strong>Apostolic Council</strong> (c. 49 AD, Acts 15 / Gal 2), which freed Gentile
+    converts from circumcision and the full Mosaic law — the decision that made Paul's mission possible.</p>
+    <p>Paul's final visit ended in his arrest at the Temple (Acts 21:27 – 33), launching his appeal to
+    Caesar.</p>
+    <p><span class="scripture">Acts 9:26</span><span class="scripture">Acts 15</span><span class="scripture">Acts 21</span><span class="scripture">Gal 1 – 2</span></p>` },
+
+  { id:"damascus", name:"Damascus", ancient:"Damascus", lat:33.513, lng:36.292,
+    journeys:["conversion"], region:"Syria",
+    body:`<p>On the road to Damascus the risen Christ appeared to Saul in blinding light (Acts 9; 22; 26;
+    Gal 1:15 – 16). Healed by <strong>Ananias</strong> in the city, he was baptized in a house on
+    "the street called Straight" and immediately began preaching in the synagogues.</p>
+    <p>Forced to flee, he was <strong>lowered over the wall in a basket</strong> (2 Cor 11:32 – 33;
+    Acts 9:25) to escape the ethnarch of King Aretas IV — a Nabataean detail that helps anchor
+    Pauline chronology to c. 36 – 37 AD.</p>
+    <p><span class="scripture">Acts 9:1 – 25</span><span class="scripture">2 Cor 11:32 – 33</span></p>` },
+
+  { id:"arabia", name:"Arabia (Nabataea)", ancient:"Provincia Arabia / Nabataea", lat:30.32, lng:35.44,
+    journeys:["conversion"], region:"Nabataea",
+    body:`<p>After Damascus, Paul "went away into Arabia" (Gal 1:17) — most likely the Nabataean
+    kingdom east and south of the Decapolis, with its capital at <strong>Petra</strong>.
+    Scholars debate whether the period was contemplative retreat or active mission; the fact that
+    he later angered the Nabataean ethnarch (2 Cor 11) suggests at least some preaching took place.</p>
+    <p><span class="scripture">Gal 1:17</span></p>` },
+
+  { id:"antioch", name:"Antioch (Syrian)", ancient:"Antiochia ad Orontem", lat:36.20, lng:36.16,
+    journeys:["conversion","j1","j2","j3"], region:"Syria",
+    body:`<p>The <strong>third-largest city of the Empire</strong> and the launching pad of every
+    missionary journey. Here believers were "first called Christians" (Acts 11:26).</p>
+    <p>Barnabas brought Paul from Tarsus (Acts 11:25 – 26) and the two co-led the church for a year.
+    From the Antioch church, the Holy Spirit commissioned the first journey (Acts 13:1 – 3).</p>
+    <p>Antioch was also the scene of Paul's famous confrontation with Peter over table fellowship
+    with Gentiles (Gal 2:11 – 14).</p>
+    <p><span class="scripture">Acts 11:19 – 30</span><span class="scripture">Acts 13:1 – 3</span><span class="scripture">Gal 2:11 – 14</span></p>` },
+
+  // ---- First Journey ----
+  { id:"seleucia", name:"Seleucia", ancient:"Seleucia Pieria", lat:36.12, lng:35.93,
+    journeys:["j1"], region:"Syria",
+    body:`<p>The port of Antioch, 16 miles downstream where the Orontes meets the Mediterranean.
+    Paul and Barnabas embarked here on their first journey, sailing for Cyprus (Acts 13:4).</p>` },
+
+  { id:"salamis", name:"Salamis", ancient:"Salamis", lat:35.183, lng:33.900,
+    journeys:["j1"], region:"Cyprus",
+    body:`<p>The chief port on Cyprus's east coast and home to the island's largest Jewish community.
+    Paul and Barnabas, joined by John Mark, "proclaimed the word of God in the synagogues of the Jews"
+    (Acts 13:5) — Paul's signature pattern: <strong>"to the Jew first."</strong></p>` },
+
+  { id:"paphos", name:"Paphos", ancient:"Paphos", lat:34.772, lng:32.422,
+    journeys:["j1"], region:"Cyprus",
+    body:`<p>Roman capital of Cyprus. Here Paul struck the magician <strong>Elymas / Bar-Jesus</strong>
+    blind and converted the proconsul <strong>Sergius Paulus</strong> — the first known Roman official
+    convert (Acts 13:6 – 12). From this episode onward Luke calls him <strong>"Paul"</strong> rather
+    than Saul, and Paul takes the lead from Barnabas.</p>
+    <p>An inscription naming a Sergius Paullus has been found nearby, lending historical weight.</p>
+    <p><span class="scripture">Acts 13:6 – 12</span></p>` },
+
+  { id:"perga", name:"Perga", ancient:"Perge", lat:36.961, lng:30.854,
+    journeys:["j1"], region:"Pamphylia",
+    body:`<p>At Perga in Pamphylia <strong>John Mark abandoned the mission</strong> and returned to
+    Jerusalem (Acts 13:13). The split would later cause Paul and Barnabas's painful parting (Acts 15:36 – 41).</p>
+    <p>Some scholars connect Paul's "bodily ailment" mentioned in Gal 4:13 to malaria contracted in the
+    coastal lowlands, prompting the rapid move inland to the highlands of Pisidia.</p>` },
+
+  { id:"pisidian-antioch", name:"Pisidian Antioch", ancient:"Antiochia in Pisidia", lat:38.305, lng:31.189,
+    journeys:["j1"], region:"Galatia",
+    body:`<p>A Roman colony in the Anatolian highlands. Paul delivered his <strong>longest recorded sermon</strong>
+    in the synagogue (Acts 13:16 – 41), then publicly turned to the Gentiles after Jewish opposition
+    (Acts 13:46). The pattern repeats at every subsequent stop.</p>
+    <p>Driven out by leading citizens, Paul and Barnabas "shook the dust from their feet" and moved on.</p>
+    <p><span class="scripture">Acts 13:14 – 52</span></p>` },
+
+  { id:"iconium", name:"Iconium", ancient:"Iconium (mod. Konya)", lat:37.871, lng:32.485,
+    journeys:["j1","j2"], region:"Galatia",
+    body:`<p>"A great number of both Jews and Greeks believed" (Acts 14:1) before a plot to stone the
+    apostles forced their flight. Hometown of Thecla in later tradition (Acts of Paul and Thecla).</p>` },
+
+  { id:"lystra", name:"Lystra", ancient:"Lystra", lat:37.583, lng:32.450,
+    journeys:["j1","j2"], region:"Galatia",
+    body:`<p>After Paul healed a man lame from birth, the locals — speaking Lycaonian — hailed Barnabas
+    as Zeus and Paul as Hermes "because he was the chief speaker" (Acts 14:8 – 18). Hours later, a mob
+    stirred up from Antioch and Iconium <strong>stoned Paul and left him for dead</strong>.</p>
+    <p>Lystra is almost certainly the hometown of <strong>Timothy</strong>, whom Paul recruited on his
+    second journey (Acts 16:1 – 3).</p>
+    <p><span class="scripture">Acts 14:8 – 20</span><span class="scripture">2 Tim 3:11</span></p>` },
+
+  { id:"derbe", name:"Derbe", ancient:"Derbe", lat:37.350, lng:33.273,
+    journeys:["j1","j2"], region:"Galatia",
+    body:`<p>The easternmost point of the first journey. Paul and Barnabas "made many disciples"
+    (Acts 14:21) before retracing their steps — bravely — through Lystra, Iconium, and Pisidian Antioch
+    to strengthen the new churches and appoint elders.</p>` },
+
+  { id:"attalia", name:"Attalia", ancient:"Attalia (mod. Antalya)", lat:36.884, lng:30.704,
+    journeys:["j1"], region:"Pamphylia",
+    body:`<p>The Pamphylian seaport from which Paul and Barnabas sailed back to Syrian Antioch,
+    completing the first journey (Acts 14:25 – 26).</p>` },
+
+  // ---- Second Journey ----
+  { id:"troas", name:"Troas", ancient:"Alexandria Troas", lat:39.752, lng:26.158,
+    journeys:["j2","j3"], region:"Mysia",
+    body:`<p>A Roman colony near the site of ancient Troy. Here Paul received the night vision of the
+    <strong>"Man of Macedonia"</strong>: "Come over and help us" (Acts 16:9). The vision turned Paul
+    west — into Europe — and the "we-passages" of Acts begin at this point, indicating <strong>Luke
+    joined the team</strong>.</p>
+    <p>Years later (Acts 20:7 – 12), Paul revived <strong>Eutychus</strong> at Troas after the young
+    man fell from a third-story window during an all-night sermon.</p>
+    <p><span class="scripture">Acts 16:8 – 11</span><span class="scripture">Acts 20:5 – 12</span></p>` },
+
+  { id:"neapolis", name:"Neapolis", ancient:"Neapolis (mod. Kavala)", lat:40.938, lng:24.412,
+    journeys:["j2"], region:"Macedonia",
+    body:`<p>The harbor where Paul first set foot in <strong>Europe</strong> (Acts 16:11).
+    A short overland walk on the Via Egnatia brought him to Philippi.</p>` },
+
+  { id:"philippi", name:"Philippi", ancient:"Philippi", lat:41.013, lng:24.286,
+    journeys:["j2","j3"], region:"Macedonia",
+    body:`<p>A Roman colony of veterans on the Via Egnatia, named for Philip II of Macedon.
+    Here Paul founded what may have been the first Christian congregation in Europe, beginning with
+    <strong>Lydia</strong>, a wealthy dealer in purple cloth (Acts 16:14).</p>
+    <p>Paul cast a spirit out of a slave girl, was beaten and jailed with Silas, and was freed by an
+    <strong>earthquake</strong> that converted the jailer (Acts 16:25 – 34). When magistrates tried to
+    expel them quietly, Paul revealed his Roman citizenship and demanded a public apology.</p>
+    <p>Years later, from prison, he wrote the warmest of his letters back to this beloved church:
+    <em>Philippians</em>.</p>
+    <p><span class="scripture">Acts 16:11 – 40</span><span class="scripture">Phil 1 – 4</span></p>` },
+
+  { id:"amphipolis", name:"Amphipolis", ancient:"Amphipolis", lat:40.823, lng:23.844,
+    journeys:["j2"], region:"Macedonia",
+    body:`<p>A way-station on the Via Egnatia — Paul passed through on the 100-mile march from
+    Philippi to Thessalonica (Acts 17:1).</p>` },
+
+  { id:"thessalonica", name:"Thessalonica", ancient:"Thessalonica", lat:40.640, lng:22.944,
+    journeys:["j2"], region:"Macedonia",
+    body:`<p>Capital of the province of Macedonia. Paul preached three sabbaths in the synagogue
+    before hostile Jews rioted, dragging his host <strong>Jason</strong> before the politarchs
+    (Acts 17:5 – 9 — Luke's term <em>politarch</em> is confirmed by surviving Thessalonian inscriptions).</p>
+    <p>His two letters to this church (<em>1 – 2 Thessalonians</em>) are likely his earliest surviving
+    writings, c. 50 – 51 AD.</p>
+    <p><span class="scripture">Acts 17:1 – 9</span><span class="scripture">1 Thess</span><span class="scripture">2 Thess</span></p>` },
+
+  { id:"berea", name:"Berea", ancient:"Beroea (mod. Veria)", lat:40.524, lng:22.203,
+    journeys:["j2"], region:"Macedonia",
+    body:`<p>The Bereans "received the word with all eagerness, examining the Scriptures daily to see
+    if these things were so" (Acts 17:11) — a model of careful discipleship. Agitators from Thessalonica
+    pursued Paul here too, forcing his evacuation south while Silas and Timothy stayed behind.</p>` },
+
+  { id:"athens", name:"Athens", ancient:"Athenai", lat:37.974, lng:23.726,
+    journeys:["j2"], region:"Achaia",
+    body:`<p>Paul, "deeply distressed" by the city's idols, debated Epicureans and Stoics in the agora and
+    delivered his celebrated <strong>Areopagus speech</strong> (Acts 17:22 – 31). Quoting the pagan poets
+    Epimenides and Aratus, he reframed the altar "To an unknown god" as a witness to the Creator who
+    "is not far from each one of us."</p>
+    <p>Converts included <strong>Dionysius the Areopagite</strong> and a woman named Damaris.</p>
+    <p><span class="scripture">Acts 17:16 – 34</span></p>` },
+
+  { id:"corinth", name:"Corinth", ancient:"Korinthos", lat:37.906, lng:22.879,
+    journeys:["j2","j3"], region:"Achaia",
+    body:`<p>A wealthy, cosmopolitan seaport. Paul stayed <strong>18 months</strong> — the longest of
+    any city to date — supported by tent-making with <strong>Aquila and Priscilla</strong>, Jewish
+    refugees expelled from Rome by Claudius (Acts 18:2; cf. Suetonius, <em>Claudius</em> 25).</p>
+    <p>Dragged before the proconsul <strong>Gallio</strong>, Paul was dismissed. The <strong>Delphi
+    Inscription</strong> dates Gallio's tenure to 51 – 52 AD, providing the firmest anchor for the
+    entire Pauline chronology.</p>
+    <p>From Corinth Paul wrote 1 – 2 Thessalonians; he later addressed at least four letters to this
+    troubled church (1 – 2 Cor preserves two).</p>
+    <p><span class="scripture">Acts 18:1 – 18</span><span class="scripture">1 Cor</span><span class="scripture">2 Cor</span></p>` },
+
+  { id:"cenchreae", name:"Cenchreae", ancient:"Kenchreai", lat:37.886, lng:22.992,
+    journeys:["j2","j3"], region:"Achaia",
+    body:`<p>Corinth's eastern port on the Saronic Gulf. Paul "cut his hair, for he had taken a vow"
+    here (Acts 18:18). Cenchreae had its own house church, served by the deaconess <strong>Phoebe</strong>
+    whom Paul commended in Romans 16:1 – 2 — almost certainly the bearer of that letter to Rome.</p>` },
+
+  { id:"ephesus", name:"Ephesus", ancient:"Ephesos", lat:37.940, lng:27.341,
+    journeys:["j2","j3"], region:"Asia",
+    body:`<p>The great metropolis of Roman Asia and home of the <strong>Temple of Artemis</strong>,
+    one of the seven wonders of the ancient world. After a brief stop on the second journey, Paul
+    returned and stayed <strong>nearly three years</strong> (Acts 19; 20:31) — his longest residence anywhere.</p>
+    <p>He taught daily in the <strong>hall of Tyrannus</strong>, performed extraordinary miracles, and
+    saw the magic arts of Ephesus publicly renounced as scrolls worth 50,000 drachmas were burned.</p>
+    <p>The silversmith <strong>Demetrius</strong>, fearing for his Artemis-figurine trade, sparked the
+    great riot in the theater (Acts 19:23 – 41 — the 24,000-seat theater still stands today).</p>
+    <p>From Ephesus Paul wrote 1 Corinthians, and probably Philippians, Colossians, Philemon, and
+    Ephesians from imprisonment here or in Rome.</p>
+    <p><span class="scripture">Acts 19</span><span class="scripture">1 Cor 15:32</span><span class="scripture">Eph</span></p>` },
+
+  // ---- Third Journey extras ----
+  { id:"miletus", name:"Miletus", ancient:"Miletos", lat:37.528, lng:27.277,
+    journeys:["j3"], region:"Asia",
+    body:`<p>Bypassing Ephesus to save time, Paul summoned the Ephesian elders here for his
+    <strong>farewell address</strong> (Acts 20:17 – 38) — one of the most moving scenes in Acts:
+    "I know that none of you among whom I have gone about proclaiming the kingdom will see my face again."</p>
+    <p><span class="scripture">Acts 20:17 – 38</span></p>` },
+
+  { id:"assos", name:"Assos", ancient:"Assos", lat:39.490, lng:26.336,
+    journeys:["j3"], region:"Mysia",
+    body:`<p>Paul walked the 20 miles from Troas to Assos overland — alone — while his companions
+    sailed around Cape Lectum (Acts 20:13 – 14). The detour suggests a desire for solitude before the
+    arrest he expected in Jerusalem.</p>` },
+
+  { id:"mitylene", name:"Mitylene", ancient:"Mytilene", lat:39.110, lng:26.555,
+    journeys:["j3"], region:"Lesbos",
+    body:`<p>An overnight harbor stop on the island of Lesbos (Acts 20:14).</p>` },
+
+  { id:"chios", name:"Chios", ancient:"Chios", lat:38.368, lng:26.135,
+    journeys:["j3"], region:"Aegean",
+    body:`<p>Ancient Chios was reputed birthplace of Homer. Paul's ship passed offshore (Acts 20:15).</p>` },
+
+  { id:"samos", name:"Samos", ancient:"Samos", lat:37.755, lng:26.977,
+    journeys:["j3"], region:"Aegean",
+    body:`<p>Birthplace of Pythagoras. Another overnight anchorage on the third journey (Acts 20:15).</p>` },
+
+  { id:"cos", name:"Cos", ancient:"Kos", lat:36.893, lng:27.288,
+    journeys:["j3"], region:"Aegean",
+    body:`<p>Home of Hippocrates and his medical school. Paul stopped here on the route to Patara
+    (Acts 21:1).</p>` },
+
+  { id:"rhodes", name:"Rhodes", ancient:"Rhodos", lat:36.434, lng:28.222,
+    journeys:["j3"], region:"Aegean",
+    body:`<p>Once site of the toppled Colossus. A harbor stop on Paul's race to reach Jerusalem by
+    Pentecost (Acts 21:1).</p>` },
+
+  { id:"patara", name:"Patara", ancient:"Patara", lat:36.270, lng:29.319,
+    journeys:["j3"], region:"Lycia",
+    body:`<p>Here Paul transferred from a coast-hugging vessel to a deep-water grain ship bound directly
+    for Phoenicia (Acts 21:1 – 2) — the kind of switch evident in Mediterranean shipping logistics of the
+    first century.</p>` },
+
+  { id:"tyre", name:"Tyre", ancient:"Tyros", lat:33.270, lng:35.196,
+    journeys:["j3"], region:"Phoenicia",
+    body:`<p>The disciples here, "through the Spirit," urged Paul not to go up to Jerusalem (Acts 21:4).
+    He pressed on. The whole congregation — men, women, and children — knelt with him on the beach to pray
+    before he sailed.</p>` },
+
+  { id:"ptolemais", name:"Ptolemais", ancient:"Ptolemais (mod. Acre)", lat:32.928, lng:35.082,
+    journeys:["j3"], region:"Phoenicia",
+    body:`<p>A one-day visit with believers on the way to Caesarea (Acts 21:7).</p>` },
+
+  { id:"caesarea", name:"Caesarea Maritima", ancient:"Caesarea Maritima", lat:32.500, lng:34.892,
+    journeys:["j3","j4"], region:"Judea",
+    body:`<p>Herod the Great's grand seaport and the Roman administrative capital of Judea. Paul stayed
+    in the home of <strong>Philip the Evangelist</strong> before going up to Jerusalem (Acts 21:8 – 14),
+    where the prophet <strong>Agabus</strong> bound his own hands and feet with Paul's belt to foretell
+    his arrest.</p>
+    <p>After the Jerusalem riot, Paul was held here under house arrest for <strong>two years</strong>
+    (Acts 24 – 26), defending himself before procurators Felix and Festus, and finally before
+    <strong>King Agrippa II and Bernice</strong>. His appeal "to Caesar" launched the voyage to Rome.</p>
+    <p><span class="scripture">Acts 21:8 – 14</span><span class="scripture">Acts 23 – 26</span></p>` },
+
+  // ---- Voyage to Rome ----
+  { id:"sidon", name:"Sidon", ancient:"Sidon", lat:33.563, lng:35.378,
+    journeys:["j4"], region:"Phoenicia",
+    body:`<p>The first port of call on the voyage to Rome. The centurion <strong>Julius</strong>
+    "treated Paul kindly" and let him visit friends ashore (Acts 27:3) — a glimpse of Paul's standing
+    even as a prisoner.</p>` },
+
+  { id:"myra", name:"Myra", ancient:"Myra of Lycia", lat:36.260, lng:29.985,
+    journeys:["j4"], region:"Lycia",
+    body:`<p>Major hub of the imperial grain fleet. Here the centurion transferred his prisoners to an
+    <strong>Alexandrian grain ship</strong> bound for Italy (Acts 27:5 – 6). The same ship would soon be
+    wrecked on Malta.</p>
+    <p>Centuries later this city became famous as the see of <strong>St. Nicholas</strong>.</p>` },
+
+  { id:"cnidus", name:"Cnidus", ancient:"Knidos", lat:36.685, lng:27.374,
+    journeys:["j4"], region:"Caria",
+    body:`<p>The ship made slow progress against contrary winds, barely reaching the peninsula off Cnidus
+    before being driven south toward Crete (Acts 27:7).</p>` },
+
+  { id:"fair-havens", name:"Fair Havens", ancient:"Kaloi Limenes", lat:34.909, lng:24.793,
+    journeys:["j4"], region:"Crete",
+    body:`<p>The poorly-sheltered Cretan harbor where Paul, drawing on extensive sea travel, urged the
+    centurion not to risk a winter passage. Overruled, the captain set sail for Phoenix and was caught
+    by the <strong>"Euraquilo"</strong> — the violent northeaster (Acts 27:8 – 14).</p>` },
+
+  { id:"malta", name:"Malta", ancient:"Melita", lat:35.899, lng:14.515,
+    journeys:["j4"], region:"Central Med.",
+    body:`<p>After <strong>14 days</strong> driven across the Adriatic, the ship grounded on Malta and broke up
+    in the surf. All 276 aboard reached shore alive (Acts 27:27 – 44). Paul was bitten by a viper while
+    gathering firewood but suffered no harm; the islanders "kept watching… and changed their minds and said
+    that he was a god" (Acts 28:1 – 6).</p>
+    <p>Paul healed the father of <strong>Publius</strong>, the chief official, and spent <strong>three winter months</strong>
+    on the island before resuming the voyage.</p>
+    <p>Luke's nautical description in Acts 27 is regarded by classicists (e.g. James Smith, <em>Voyage and
+    Shipwreck of St Paul</em>, 1848) as one of the most accurate ancient accounts of sailing under storm
+    conditions.</p>
+    <p><span class="scripture">Acts 27:27 – 28:10</span></p>` },
+
+  { id:"syracuse", name:"Syracuse", ancient:"Syracusae", lat:37.063, lng:15.293,
+    journeys:["j4"], region:"Sicily",
+    body:`<p>A three-day stop in the famed Greek city of Sicily, once home of Archimedes (Acts 28:12).</p>` },
+
+  { id:"rhegium", name:"Rhegium", ancient:"Rhegion (mod. Reggio Calabria)", lat:38.114, lng:15.650,
+    journeys:["j4"], region:"Italy",
+    body:`<p>The strait between Rhegium and Sicily was the Scylla and Charybdis of Homer. With a south
+    wind on the second day, the Alexandrian grain ship raced north for Puteoli (Acts 28:13).</p>` },
+
+  { id:"puteoli", name:"Puteoli", ancient:"Puteoli (mod. Pozzuoli)", lat:40.821, lng:14.122,
+    journeys:["j4"], region:"Italy",
+    body:`<p>Italy's principal grain port and Paul's first footfall on the Italian peninsula. He found
+    Christians here — the gospel had outrun him — and stayed <strong>seven days</strong> (Acts 28:13 – 14).</p>` },
+
+  { id:"appii-forum", name:"Appii Forum", ancient:"Forum Appii", lat:41.479, lng:12.998,
+    journeys:["j4"], region:"Italy",
+    body:`<p>A market town 43 miles south of Rome on the Via Appia. Roman Christians walked out this far
+    to meet Paul; "on seeing them, Paul thanked God and took courage" (Acts 28:15).</p>` },
+
+  { id:"three-taverns", name:"Three Taverns", ancient:"Tres Tabernae", lat:41.610, lng:12.860,
+    journeys:["j4"], region:"Italy",
+    body:`<p>A second delegation from the Roman church met Paul here, 33 miles from the city (Acts 28:15).</p>` },
+
+  { id:"rome", name:"Rome", ancient:"Roma", lat:41.902, lng:12.496,
+    journeys:["j4"], region:"Italy",
+    body:`<p>The destination of a lifetime. Paul lived <strong>two whole years</strong> under house arrest
+    in his own rented quarters, "welcoming all who came to him, proclaiming the kingdom of God… with all
+    boldness and without hindrance" (Acts 28:30 – 31) — Luke's deliberately open-ended final sentence.</p>
+    <p>From this Roman imprisonment Paul almost certainly wrote <strong>Philippians, Colossians,
+    Philemon, and Ephesians</strong> (the "Prison Epistles").</p>
+    <p>Early tradition (1 Clement 5; Eusebius, <em>HE</em> 2.25) holds that Paul was released, ministered
+    again — possibly reaching <strong>Spain</strong> (Rom 15:24, 28; 1 Clement 5:7) — was re-arrested, and
+    <strong>beheaded under Nero c. 64 – 67 AD</strong> at the third milestone of the Via Ostiensis,
+    today the basilica of <em>San Paolo fuori le Mura</em>.</p>
+    <p><span class="scripture">Acts 28:14 – 31</span><span class="scripture">Rom 15:24</span><span class="scripture">2 Tim 4:6 – 8</span></p>` }
+];
+
+/* =========================================================================
+   ROUTES — ordered city-id lists per journey.
+   ========================================================================= */
+const ROUTES = {
+  conversion: {
+    name: "Conversion & Early Years", color: "#888", dashed: true,
+    path: ["jerusalem","damascus","arabia","damascus","jerusalem","tarsus","antioch","jerusalem","antioch"]
+  },
+  j1: {
+    name: "First Journey", color: "#ff6b6b", dashed: false,
+    path: ["antioch","seleucia","salamis","paphos","perga","pisidian-antioch","iconium","lystra","derbe",
+           "lystra","iconium","pisidian-antioch","perga","attalia","antioch"]
+  },
+  j2: {
+    name: "Second Journey", color: "#4ecdc4", dashed: false,
+    path: ["antioch","tarsus","derbe","lystra","iconium","pisidian-antioch","troas","neapolis","philippi",
+           "amphipolis","thessalonica","berea","athens","corinth","cenchreae","ephesus","caesarea",
+           "jerusalem","antioch"]
+  },
+  j3: {
+    name: "Third Journey", color: "#ffd166", dashed: false,
+    path: ["antioch","tarsus","iconium","pisidian-antioch","ephesus","troas","philippi","corinth",
+           "philippi","troas","assos","mitylene","chios","samos","miletus","cos","rhodes","patara",
+           "tyre","ptolemais","caesarea","jerusalem"]
+  },
+  j4: {
+    name: "Voyage to Rome", color: "#a78bfa", dashed: false,
+    path: ["caesarea","sidon","myra","cnidus","fair-havens","malta","syracuse","rhegium","puteoli",
+           "appii-forum","three-taverns","rome"]
+  }
+};
+
+/* =========================================================================
+   BUILD ARC DATA
+   ========================================================================= */
+const SITE_BY_ID = Object.fromEntries(SITES.map(s => [s.id, s]));
+
+function buildArcs() {
+  const arcs = [];
+  for (const [key, route] of Object.entries(ROUTES)) {
+    for (let i = 0; i < route.path.length - 1; i++) {
+      const a = SITE_BY_ID[route.path[i]];
+      const b = SITE_BY_ID[route.path[i + 1]];
+      if (!a || !b) continue;
+      arcs.push({
+        journey: key,
+        startLat: a.lat, startLng: a.lng,
+        endLat: b.lat, endLng: b.lng,
+        color: route.color,
+        dashed: !!route.dashed,
+        order: i
+      });
+    }
+  }
+  return arcs;
+}
+
+const ALL_ARCS = buildArcs();
+
+/* =========================================================================
+   GLOBE INITIALIZATION
+   ========================================================================= */
+const activeJourneys = new Set(["conversion","j1","j2","j3","j4"]);
+
+const world = Globe()(document.getElementById('globeViz'))
+  .globeImageUrl('https://unpkg.com/three-globe@2.30.0/example/img/earth-night.jpg')
+  .bumpImageUrl('https://unpkg.com/three-globe@2.30.0/example/img/earth-topology.png')
+  .backgroundImageUrl('https://unpkg.com/three-globe@2.30.0/example/img/night-sky.png')
+  .showAtmosphere(true)
+  .atmosphereColor('#7aa6ff')
+  .atmosphereAltitude(0.18)
+  .pointOfView({ lat: 36, lng: 28, altitude: 1.6 }, 0);
+
+// Points (sites)
+world
+  .pointsData(SITES)
+  .pointLat(d => d.lat)
+  .pointLng(d => d.lng)
+  .pointAltitude(0.012)
+  .pointRadius(0.32)
+  .pointColor(d => {
+    // color by primary journey
+    const j = d.journeys[0];
+    if (j === "j1") return "#ff6b6b";
+    if (j === "j2") return "#4ecdc4";
+    if (j === "j3") return "#ffd166";
+    if (j === "j4") return "#a78bfa";
+    return "#f7c948";
+  })
+  .pointLabel(d => `<div style="background:rgba(0,0,0,0.8);padding:4px 8px;border-radius:4px;color:#fff;font-size:12px;">
+    <strong>${d.name}</strong><br/><em style="color:#9aa6bd;">${d.ancient}</em>
+  </div>`)
+  .onPointClick(handleSiteClick)
+  .onPointHover(p => { document.body.style.cursor = p ? 'pointer' : 'default'; });
+
+// Labels (city names)
+world
+  .labelsData(SITES)
+  .labelLat(d => d.lat)
+  .labelLng(d => d.lng)
+  .labelText(d => d.name)
+  .labelSize(0.35)
+  .labelDotRadius(0)
+  .labelColor(() => 'rgba(255,255,255,0.85)')
+  .labelResolution(2)
+  .labelAltitude(0.014);
+
+// Arcs (journeys)
+updateArcs();
+
+function updateArcs() {
+  const filtered = ALL_ARCS.filter(a => activeJourneys.has(a.journey));
+  world
+    .arcsData(filtered)
+    .arcStartLat('startLat').arcStartLng('startLng')
+    .arcEndLat('endLat').arcEndLng('endLng')
+    .arcColor(d => [d.color, d.color])
+    .arcAltitudeAutoScale(0.5)
+    .arcStroke(0.45)
+    .arcDashLength(d => d.dashed ? 0.25 : 0.9)
+    .arcDashGap(d => d.dashed ? 0.15 : 0.05)
+    .arcDashInitialGap(d => d.order * 0.02)
+    .arcDashAnimateTime(d => d.dashed ? 4000 : 6000);
+}
+
+/* =========================================================================
+   INTERACTION
+   ========================================================================= */
+function handleSiteClick(site) {
+  // Fly camera to site
+  world.pointOfView({ lat: site.lat, lng: site.lng, altitude: 0.6 }, 1200);
+  // Update info panel
+  showSite(site);
+}
+
+function showSite(site) {
+  const panel = document.getElementById('infoPanel');
+  const badges = site.journeys.map(j => {
+    const meta = {
+      conversion: { name: "Conv.", color: "#888" },
+      j1: { name: "Journey 1", color: "#ff6b6b" },
+      j2: { name: "Journey 2", color: "#4ecdc4" },
+      j3: { name: "Journey 3", color: "#ffd166" },
+      j4: { name: "to Rome", color: "#a78bfa" }
+    }[j];
+    if (!meta) return '';
+    return `<span class="journey-badge" style="background:${meta.color}22;color:${meta.color};border:1px solid ${meta.color}55;">${meta.name}</span>`;
+  }).join('');
+
+  panel.innerHTML = `
+    <h3>${site.name}</h3>
+    <div class="ancient-name">${site.ancient}</div>
+    <div class="meta">${site.region}</div>
+    <div class="body">
+      ${site.body}
+      <div class="journey-badges">${badges}</div>
+    </div>
+  `;
+}
+
+// Journey toggle handlers
+document.querySelectorAll('.journey-toggle').forEach(el => {
+  el.addEventListener('click', () => {
+    const key = el.dataset.journey;
+    if (activeJourneys.has(key)) {
+      activeJourneys.delete(key);
+      el.classList.remove('active');
+      el.querySelector('input').checked = false;
+    } else {
+      activeJourneys.add(key);
+      el.classList.add('active');
+      el.querySelector('input').checked = true;
+    }
+    updateArcs();
+  });
+});
+
+// Control buttons
+document.getElementById('btnReset').addEventListener('click', () => {
+  world.pointOfView({ lat: 36, lng: 28, altitude: 1.6 }, 1500);
+});
+document.getElementById('btnRome').addEventListener('click', () => {
+  handleSiteClick(SITE_BY_ID['rome']);
+});
+document.getElementById('btnJerusalem').addEventListener('click', () => {
+  handleSiteClick(SITE_BY_ID['jerusalem']);
+});
+
+// Fly-through animation for first journey
+document.getElementById('btnFly').addEventListener('click', () => {
+  const path = ROUTES.j1.path;
+  let i = 0;
+  function next() {
+    if (i >= path.length) return;
+    const s = SITE_BY_ID[path[i]];
+    if (s) {
+      world.pointOfView({ lat: s.lat, lng: s.lng, altitude: 0.35 }, 1500);
+      showSite(s);
+    }
+    i++;
+    setTimeout(next, 2200);
+  }
+  next();
+});
+
+// Auto-rotate slowly until first user interaction
+let autoRotate = true;
+const controls = world.controls();
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.35;
+controls.enableZoom = true;
+controls.minDistance = 110;
+controls.maxDistance = 800;
+
+['mousedown','touchstart','wheel'].forEach(ev =>
+  document.getElementById('globeViz').addEventListener(ev, () => {
+    if (autoRotate) { controls.autoRotate = false; autoRotate = false; }
+  }, { passive: true })
+);
+
+// Responsive
+function resize() {
+  world.width(window.innerWidth).height(window.innerHeight);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// Hide loading once textures load
+setTimeout(() => {
+  document.getElementById('loading').classList.add('hidden');
+}, 1500);
+</script>
+</body>
+</html>
